@@ -1,6 +1,6 @@
 import 'dart:ui';
 
-
+Color primaryColor  =Color(0xFF222731);
 Color blueColor = Color(0xFF505B6C);
 Color buttonColor = Color(0xFF151C2B);
 Color drawerContainer = Color(0xFF112b4F);

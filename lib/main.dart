@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:school_app_2/screens/login_screen.dart';
+import 'package:school_app_2/screens/selection_screen.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'controllers/fee_controller.dart';
@@ -35,7 +36,7 @@ class MyApp extends StatelessWidget {
         )
 
       ),
-      home:LoginScreen()
+      home:SelectionScreen()
 
 
 

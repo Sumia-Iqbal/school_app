@@ -30,7 +30,9 @@ class AddInfoScreen extends StatelessWidget {
     TextEditingController cnicController = TextEditingController();
 
     return Scaffold(
-        body: Stack(children: [
+        body:
+            
+        Stack(children: [
       Container(
         decoration: BoxDecoration(
           image: DecorationImage(

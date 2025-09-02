@@ -58,6 +58,7 @@ class Notifications extends StatelessWidget {
 
               return GestureDetector(
                 onTap: () {
+                  //mm
                   Get.snackbar(
                     "Notification",
                     notification['title'] ?? '',

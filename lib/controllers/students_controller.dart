@@ -1,50 +1,104 @@
+import 'dart:async';
 import 'dart:developer';
 import 'dart:io';
+import 'dart:typed_data';
+import 'package:excel/excel.dart';
+import 'package:flutter/foundation.dart' hide Uint8List;
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../helpers/constants.dart';
+import 'package:file_picker/file_picker.dart';
 
 class StudentsController extends GetxController {
   RxList<Map<String, dynamic>> students = RxList([]);
   RxList<Map<String, dynamic>> allStudents = RxList([]); // 🆕 for search
   RxList<Map<String, dynamic>> studentData = RxList([]);
+  Rx<Map<String, dynamic>?> selectedStudent = Rx<Map<String, dynamic>?>(null);
+  var selectedStudents = <String>[].obs;
   Rx<Map<String, dynamic>?> loggedInStudent = Rx<Map<String, dynamic>?>(null);
+  Rx<File?> selectedImage = Rx<File?>(null); // Mobile
+  Rx<Uint8List?> selectedImageBytes = Rx<Uint8List?>(null);
 
   String currentCnic = '';
   String currentPassword = '';
-
-  Rx<File?> selectedImage = Rx<File?>(null);
 
   @override
   void onInit() {
     super.onInit();
     fetchAllStudents();
+    supabase.channel('public:students')
+        .onPostgresChanges(
+      event: PostgresChangeEvent.insert,
+      schema: 'public',
+      table: 'students',
+      callback: (payload) {
+        fetchAllStudents(); // add hua to refresh
+      },
+    )
+        .onPostgresChanges(
+      event: PostgresChangeEvent.update,
+      schema: 'public',
+      table: 'students',
+      callback: (payload) {
+        fetchAllStudents(); // update hua to refresh
+      },
+    )
+        .onPostgresChanges(
+      event: PostgresChangeEvent.delete,
+      schema: 'public',
+      table: 'students',
+      callback: (payload) {
+        fetchAllStudents(); // delete hua to refresh
+      },
+    )
+        .subscribe();
   }
 
-  // 🖼 Pick Image
-  Future<void> pickImageFromGallery() async {
-    final pickedFile = await ImagePicker().pickImage(source: ImageSource.gallery);
-    if (pickedFile != null) {
-      selectedImage.value = File(pickedFile.path);
-      log("✅ Image selected: ${selectedImage.value!.path}");
+  // 🖼 Cross-platform image picker
+  Future<void> pickImage() async {
+    if (kIsWeb) {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.image,
+        allowMultiple: false,
+        withData: true,
+      );
+      if (result != null && result.files.single.bytes != null) {
+        selectedImageBytes.value = result.files.single.bytes as Uint8List?;
+        log("✅ Web Image selected: ${result.files.single.name}");
+      } else {
+        log("❌ No image selected on web");
+      }
     } else {
-      log("❌ No image selected");
+      final pickedFile = await ImagePicker().pickImage(source: ImageSource.gallery);
+      if (pickedFile != null) {
+        selectedImage.value = File(pickedFile.path);
+        log("✅ Mobile Image selected: ${pickedFile.path}");
+      } else {
+        log("❌ No image selected on mobile");
+      }
     }
   }
 
-  // ☁️ Upload Image to Supabase
   Future<String?> uploadImageToSupabase(String studentName) async {
-    if (selectedImage.value == null) return null;
-
     try {
-      final fileExt = selectedImage.value!.path.split('.').last;
-      final filePath = 'students/${DateTime.now().millisecondsSinceEpoch}_$studentName.$fileExt';
-      final fileBytes = await selectedImage.value!.readAsBytes();
+      final filePath = 'students/${DateTime.now().millisecondsSinceEpoch}_$studentName.jpg';
 
-      await supabase.storage.from('students-pictures').uploadBinary(filePath, fileBytes);
+      if (kIsWeb && selectedImageBytes.value != null) {
+        await supabase.storage
+            .from('students-pictures')
+            .uploadBinary(filePath, selectedImageBytes.value! as Uint8List);
+      } else if (!kIsWeb && selectedImage.value != null) {
+        final fileBytes = await selectedImage.value!.readAsBytes();
+        await supabase.storage
+            .from('students-pictures')
+            .uploadBinary(filePath, fileBytes);
+      } else {
+        return null;
+      }
+
       final imageUrl = supabase.storage.from('students-pictures').getPublicUrl(filePath);
-
       return imageUrl;
     } catch (e) {
       log("❌ uploadImageToSupabase Error: $e");
@@ -52,21 +106,20 @@ class StudentsController extends GetxController {
     }
   }
 
-  // ➕ Add Student
   Future<Map<String, dynamic>?> addStudents(
+      String id,
       String name,
       String regNumber,
       String cnicNumber,
-      String password,
       String address,
-      String studentNumber,
-      String parentsNumber,
+      String gender,
+      String motherName,
       String nationality,
       String status,
       String grade,
-      String percentage,
-      String joinDate,
+      var birthDate,
       String campus,
+      String fatherName
       ) async {
     try {
       String? imageUrl = await uploadImageToSupabase(name);
@@ -74,19 +127,19 @@ class StudentsController extends GetxController {
       final response = await supabase.from('students').insert({
         'name': name,
         'cnic_number': cnicNumber,
-        'password': password,
+        'gender': gender,
         'reg_no': regNumber,
         'address': address,
-        'student_number': studentNumber,
-        'parents_number': parentsNumber,
+        'mother_name': motherName,
+        'father_name': fatherName,
         'nationality': nationality,
         'status': status,
         'class': grade,
-        'percentage': percentage,
-        'join_date': joinDate,
+        'birth_date': birthDate,
         'campus': campus,
         'picture_url': imageUrl,
       }).select().single();
+      await fetchAllStudents();
 
       return response;
     } catch (e) {
@@ -95,21 +148,65 @@ class StudentsController extends GetxController {
     }
   }
 
-  // 🔄 Fetch all students
+  Future<void> updateStudent(
+      String id,
+      String name,
+      String regNumber,
+      String cnicNumber,
+      String address,
+      String gender,
+      String motherName,
+      String nationality,
+      String status,
+      String grade,
+      var birthDate,
+      String campus,
+      String fatherName,
+      ) async {
+    try {
+      String? imageUrl = await uploadImageToSupabase(name);
+
+      final response = await supabase.from("students").update({
+        'name': name,
+        'cnic_number': cnicNumber,
+        'reg_no': regNumber,
+        'address': address,
+        'gender': gender,
+        'mother_name': motherName,
+        'nationality': nationality,
+        'status': status,
+        'class': grade,
+        'birth_date': birthDate,
+        'campus': campus,
+        'picture_url': imageUrl,
+        'father_name': fatherName
+      }).eq("id", id).select().maybeSingle();
+
+      if (response != null) {
+        log("✅ Student updated successfully");
+        Get.snackbar("Success", "Student updated successfully");
+        await fetchAllStudents();
+      } else {
+        log("❌ Failed to update student");
+      }
+    } catch (e) {
+      log("❌ updateStudent Error: $e");
+    }
+  }
+
   Future<void> fetchAllStudents() async {
     try {
       final response = await supabase.from("students").select();
       if (response != null) {
         final data = List<Map<String, dynamic>>.from(response);
         students.value = data;
-        allStudents.value = data; // keep original for search
+        allStudents.value = data;
       }
     } catch (e) {
       log("❌ error fetching students: $e");
     }
   }
 
-  // 🔍 Local search from allStudents
   Future<void> searchStudents(String query) async {
     final results = allStudents
         .where((student) => student['name']
@@ -121,7 +218,14 @@ class StudentsController extends GetxController {
     students.value = results;
   }
 
-  // 🔐 Login
+  Future<void> deleteStudent(String id) async {
+    try {
+      await supabase.from("students").delete().eq("id", id);
+      await fetchAllStudents();
+    } catch (e) {
+      Get.snackbar("Delete", e.toString());
+    }
+  }
 
   Future<String> loginUser(String cnicNumber, String password) async {
     try {
@@ -133,7 +237,7 @@ class StudentsController extends GetxController {
           .maybeSingle();
 
       if (response != null) {
-        loggedInStudent.value = response; // ✅ Save the student
+        loggedInStudent.value = response;
         currentCnic = cnicNumber;
         currentPassword = password;
         return "success";
@@ -145,7 +249,6 @@ class StudentsController extends GetxController {
     }
   }
 
-  // 🧍‍♂️ Fetch Single Student
   Future<Map<String, dynamic>?> fetchStudentData(String cnic, String password) async {
     try {
       final response = await supabase
@@ -167,4 +270,73 @@ class StudentsController extends GetxController {
     }
   }
 
+  void toggleSelection(String id) {
+    if (selectedStudents.contains(id)) {
+      selectedStudents.remove(id);
+    } else {
+      selectedStudents.add(id);
+    }
+  }
+
+  bool isSelected(String id) {
+    return selectedStudents.contains(id);
+  }
+
+  bool get isSelectionMode => selectedStudents.isNotEmpty;
+
+  void clearSelection() {
+    selectedStudents.clear();
+  }
+
+  // 🛡 Safe cell value helper
+  String safeCellValue(Data? cell) {
+    try {
+      if (cell == null || cell.value == null) return "";
+
+      final val = cell.value;
+      if (val.toString().contains("_Namespace")) return "";
+
+      return val.toString().trim();
+    } catch (e) {
+      return "";
+    }
+  }
+
+  Future<void> importStudentsFromExcel(String filePath) async {
+    try {
+      var bytes = File(filePath).readAsBytesSync();
+      var excel = Excel.decodeBytes(bytes);
+
+      for (var table in excel.tables.keys) {
+        List<String> headers = [];
+
+        for (var rowIndex = 0; rowIndex < excel.tables[table]!.rows.length; rowIndex++) {
+          var row = excel.tables[table]!.rows[rowIndex];
+
+          if (rowIndex == 0) {
+            headers = row.map((cell) {
+              return safeCellValue(cell).toLowerCase().replaceAll(" ", "_");
+            }).toList();
+          } else {
+            // ❌ Skip fully empty or malformed rows
+            if (row.every((cell) => safeCellValue(cell).isEmpty)) continue;
+
+            Map<String, dynamic> student = {};
+            for (int i = 0; i < headers.length; i++) {
+              student[headers[i]] = i < row.length ? safeCellValue(row[i]) : "";
+            }
+
+            log("📌 Student Imported: $student");
+
+            await supabase.from("students").insert(student);
+          }
+        }
+      }
+
+      await fetchAllStudents();
+      log("✅ Students imported successfully");
+    } catch (e) {
+      log("❌ importStudentsFromExcel Error: $e");
+    }
+  }
 }
